@@ -21,4 +21,10 @@ function formatUptime(seconds) {
     return `${minutes}m`;
 }
 
-module.exports = { formatBytes, formatUptime };
+// Linux keeps files cached in otherwise free memory and releases it on demand,
+// so "used" means what is not available to programs.
+function getUsedMemoryBytes(mem) {
+    return Number.isFinite(mem.available) ? mem.total - mem.available : mem.used;
+}
+
+module.exports = { formatBytes, formatUptime, getUsedMemoryBytes };

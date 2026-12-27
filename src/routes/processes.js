@@ -2,7 +2,7 @@
 const express = require('express');
 const si = require('systeminformation');
 const { requireApiTokenIfConfigured } = require('../lib/api-token');
-const { formatBytes } = require('../lib/format');
+const { formatBytes, getUsedMemoryBytes } = require('../lib/format');
 const { isKillPidAllowed } = require('../lib/kill-allowlist');
 const { DEFAULT_MC_PORT, getPidListeningOnPort } = require('../lib/minecraft');
 const { getCachedProcessList, clearProcessListCache } = require('../lib/process-list');
@@ -25,8 +25,9 @@ router.get('/api/processes', async (req, res) => {
             .map(proc => ({
                 name: proc.name,
                 pid: proc.pid,
-                memoryBytes: proc.memVsz || proc.mem,
-                memoryFormatted: formatBytes(proc.memVsz || 0),
+                // Resident memory (RAM actually occupied); systeminformation reports it in KB.
+                memoryBytes: (proc.memRss || 0) * 1024,
+                memoryFormatted: formatBytes((proc.memRss || 0) * 1024),
                 memoryPercent: Math.round(proc.mem * 100) / 100,
                 cpu: Math.round(proc.cpu * 10) / 10,
                 command: proc.command ? proc.command.substring(0, 50) : proc.name
@@ -36,8 +37,8 @@ router.get('/api/processes', async (req, res) => {
         const memoryBreakdown = {
             total: formatBytes(mem.total),
             totalBytes: mem.total,
-            used: formatBytes(mem.used),
-            usedBytes: mem.used,
+            used: formatBytes(getUsedMemoryBytes(mem)),
+            usedBytes: getUsedMemoryBytes(mem),
             free: formatBytes(mem.free),
             freeBytes: mem.free,
             active: formatBytes(mem.active),
