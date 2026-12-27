@@ -23,7 +23,9 @@ Node.js + Express server providing system metrics via REST API.
 ## Structure
 
 ```
-├── server.js           # Main server file
+├── server.js           # App setup, middleware and startup
+├── src/routes/         # HTTP routes: auth, metrics, processes, minecraft
+├── src/lib/            # Logic shared by the routes
 ├── package.json        # Dependencies
 └── public/             # Static files (served)
 ```
