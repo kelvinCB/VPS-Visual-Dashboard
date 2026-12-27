@@ -1,6 +1,7 @@
 require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
+const compression = require('compression');
 const path = require('path');
 const os = require('os');
 const si = require('systeminformation');
@@ -15,6 +16,7 @@ const PORT = process.env.PORT || 7847;
 
 // Middleware
 app.use(cors());
+app.use(compression());
 app.use(express.json());
 
 const USER_ROLE_DEFAULT = 'Player';
@@ -322,7 +324,7 @@ app.get('/api/cpu/details', async (req, res) => {
     try {
         const [load, proc] = await Promise.all([
             si.currentLoad(),
-            si.processes()
+            getCachedProcessList()
         ]);
 
         const perCore = Array.isArray(load?.cpus)
@@ -686,11 +688,34 @@ const runCommandDetached = (command) => {
     });
 };
 
+// ===== Process list cache (read-only views)
+// Reading the process list is the slowest call on the VPS, so the detail views share it briefly.
+// Never use it to decide what to kill or whether a service is running: those need fresh data.
+let processListCache = null;
+
+function getCachedProcessList() {
+    const ttl = Number(process.env.PROCESS_CACHE_TTL_MS ?? (process.env.NODE_ENV === 'test' ? 0 : 5000));
+    if (processListCache && (Date.now() - processListCache.at) < ttl) return processListCache.promise;
+
+    const entry = { at: Date.now(), promise: Promise.resolve(si.processes()) };
+    entry.promise.catch(() => {
+        if (processListCache === entry) processListCache = null;
+    });
+    processListCache = entry;
+    return entry.promise;
+}
+
+function clearProcessListCache() {
+    processListCache = null;
+}
+
 // API: Get top processes by memory usage
 app.get('/api/processes', async (req, res) => {
     try {
-        const processes = await si.processes();
-        const mem = await si.mem();
+        const [processes, mem] = await Promise.all([
+            getCachedProcessList(),
+            si.mem()
+        ]);
 
         // Sort by memory usage and take top 15
         const topProcesses = processes.list
@@ -735,7 +760,8 @@ app.get('/api/processes', async (req, res) => {
         );
 
         const port = Number(process.env.MC_PORT || DEFAULT_MC_PORT);
-        const listeningPid = await getPidListeningOnPort(port);
+        // The port lookup runs external commands, so only do it when the process list has no match.
+        const listeningPid = mcProc ? null : await getPidListeningOnPort(port);
         const minecraftPid = mcProc?.pid || listeningPid || null;
 
         res.json({
@@ -922,6 +948,7 @@ app.post('/api/processes/:pid/kill', requireApiTokenIfConfigured, async (req, re
         }
 
         process.kill(pid, 'SIGTERM');
+        clearProcessListCache();
         res.json({ success: true, message: `Process ${pid} termination signal sent` });
     } catch (error) {
         console.error(`Error killing process ${pid}:`, error);
@@ -990,6 +1017,7 @@ app.post('/api/services/minecraft/start', requireApiTokenIfConfigured, async (re
 
         console.log(`Starting Minecraft with command: ${startCommand}`);
         await runCommandDetached(startCommand);
+        clearProcessListCache();
 
         // Verify startup (don't lie)
         const maxWaitMs = Number(
@@ -1058,6 +1086,8 @@ app.post('/api/services/minecraft/restart', requireApiTokenIfConfigured, async (
                 process.kill(proc.pid, 'SIGKILL');
             } catch (e) { /* ignore */ }
         }
+
+        clearProcessListCache();
 
         // 2. Wait and Start
         setTimeout(async () => {
