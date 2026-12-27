@@ -1,10 +1,12 @@
 /*
   Basic Service Worker
   - Enables installability on Chrome/Android when combined with the web manifest.
-  - Uses a tiny cache for static assets.
+  - Network-first for static assets, so deploys reach installed apps.
+    The cached copy is only used when the server is slow or unavailable.
 */
 
-const CACHE_NAME = 'kelvin-bpsc-v1';
+const CACHE_NAME = 'kelvin-bpsc-v2';
+const NETWORK_TIMEOUT_MS = 5000;
 const CORE_ASSETS = [
   '/',
   '/index.html',
@@ -36,6 +38,7 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return;
 
   // Never cache API responses (they are dynamic).
   if (url.pathname.startsWith('/api/')) {
@@ -43,25 +46,34 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Cache-first only for core assets; network-first for everything else.
-  const isCoreAsset = CORE_ASSETS.includes(url.pathname) || CORE_ASSETS.includes('/');
-
-  if (isCoreAsset) {
-    event.respondWith(
-      caches.match(request).then((cached) => cached || fetch(request))
-    );
-    return;
-  }
-
-  event.respondWith(
-    fetch(request)
-      .then((response) => {
-        if (url.origin === self.location.origin && response.ok) {
-          const clone = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
-        }
-        return response;
-      })
-      .catch(() => caches.match(request))
-  );
+  event.respondWith(networkFirst(event));
 });
+
+function networkFirst(event) {
+  const { request } = event;
+
+  const network = fetch(request).then((response) => {
+    if (response.ok) {
+      const clone = response.clone();
+      event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.put(request, clone)));
+    }
+    return response;
+  });
+  event.waitUntil(network.catch(() => {}));
+
+  return caches.match(request).then((cached) => {
+    if (!cached) return network;
+
+    let timer;
+    const timeout = new Promise((resolve) => {
+      timer = setTimeout(() => resolve(cached), NETWORK_TIMEOUT_MS);
+    });
+    // A 5xx (e.g. nginx 502 while the app is down) also falls back to the cache.
+    const fresh = network.then(
+      (response) => (response.status >= 500 ? cached : response),
+      () => cached
+    );
+
+    return Promise.race([fresh, timeout]).finally(() => clearTimeout(timer));
+  });
+}
