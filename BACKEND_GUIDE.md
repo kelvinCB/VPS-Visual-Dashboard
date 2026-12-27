@@ -30,7 +30,10 @@ The frontend is vanilla JS (served from `public/`) and calls the backend under `
 
 ```
 VPS-Visual-Dashboard/
-├── server.js                  # Main server (Express app + API routes)
+├── server.js                  # App setup, middleware and startup
+├── src/
+│   ├── routes/                # HTTP routes: auth, metrics, processes, minecraft
+│   └── lib/                   # Logic shared by the routes (bandwidth, disk usage, Minecraft, ...)
 ├── db.js                      # Optional Postgres pool (only when DATABASE_URL is set)
 ├── public/                    # Static frontend
 │   ├── index.html

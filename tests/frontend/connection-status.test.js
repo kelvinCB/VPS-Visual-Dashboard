@@ -71,6 +71,21 @@ describe('Connection status', () => {
         expect(text('hostname')).toBe('test-host');
     });
 
+    it('does not poll while the app is in the background', async () => {
+        serverUp = true;
+        await start();
+        const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+        global.fetch.mockClear();
+
+        await vi.advanceTimersByTimeAsync(60000);
+        expect(global.fetch).not.toHaveBeenCalled();
+
+        visibility.mockReturnValue('visible');
+        document.dispatchEvent(new Event('visibilitychange'));
+        await vi.advanceTimersByTimeAsync(50);
+        expect(global.fetch).toHaveBeenCalled();
+    });
+
     it('switches to "No connection" if the server drops later', async () => {
         serverUp = true;
         await start();

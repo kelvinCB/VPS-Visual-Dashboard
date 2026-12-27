@@ -1500,8 +1500,14 @@ function init() {
     // Initial data fetch
     refreshData();
 
-    // Set up refresh intervals
-    setInterval(refreshMetricsOnly, CONFIG.REFRESH_INTERVAL);
+    // Set up refresh intervals. Nothing is requested while the app is in the background,
+    // which saves battery and data on phones.
+    setInterval(() => {
+        if (document.visibilityState !== 'hidden') refreshMetricsOnly();
+    }, CONFIG.REFRESH_INTERVAL);
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState !== 'hidden') refreshMetricsOnly();
+    });
 
     // Refresh button click handler
     elements.refreshBtn.addEventListener('click', refreshData);

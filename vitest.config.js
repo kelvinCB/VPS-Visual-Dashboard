@@ -8,7 +8,7 @@ export default defineConfig({
         coverage: {
             provider: 'v8',
             reporter: ['text', 'json', 'html'],
-            include: ['server.js', 'public/app.js']
+            include: ['server.js', 'src/**/*.js', 'public/app.js']
         }
     }
 });
