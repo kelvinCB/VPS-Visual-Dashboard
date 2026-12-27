@@ -2,7 +2,7 @@
 const express = require('express');
 const os = require('os');
 const si = require('systeminformation');
-const { formatBytes, formatUptime } = require('../lib/format');
+const { formatBytes, formatUptime, getUsedMemoryBytes } = require('../lib/format');
 const { updateMonthlyBandwidth } = require('../lib/bandwidth');
 const { getDiskUsageBreakdown } = require('../lib/disk-usage');
 const { getCachedProcessList } = require('../lib/process-list');
@@ -32,6 +32,8 @@ router.get('/api/metrics', async (req, res) => {
             si.networkStats()
         ]);
 
+        const usedMemory = getUsedMemoryBytes(mem);
+
         // Calculate disk usage (main partition)
         const mainDisk = disk.find(d => d.mount === '/') || disk[0] || {};
 
@@ -50,10 +52,10 @@ router.get('/api/metrics', async (req, res) => {
                 cores: os.cpus().length
             },
             memory: {
-                usage: Math.round((mem.used / mem.total) * 100 * 10) / 10,
-                used: formatBytes(mem.used),
+                usage: Math.round((usedMemory / mem.total) * 100 * 10) / 10,
+                used: formatBytes(usedMemory),
                 total: formatBytes(mem.total),
-                usedBytes: mem.used,
+                usedBytes: usedMemory,
                 totalBytes: mem.total
             },
             disk: {
