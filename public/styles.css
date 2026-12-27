@@ -212,6 +212,23 @@ body {
   animation: pulse 2s infinite;
 }
 
+.status-badge.is-pending {
+  background: transparent;
+  border-color: currentColor;
+  color: var(--text-secondary);
+}
+
+.status-badge.is-offline {
+  background: rgba(239, 68, 68, 0.1);
+  border-color: rgba(239, 68, 68, 0.3);
+  color: var(--error);
+}
+
+.status-badge.is-pending .status-dot,
+.status-badge.is-offline .status-dot {
+  background: currentColor;
+}
+
 @keyframes pulse {
 
   0%,

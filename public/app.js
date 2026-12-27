@@ -14,6 +14,7 @@ const CONFIG = {
     REFRESH_INTERVAL: 20000, // 20 seconds
     DISK_REFRESH_INTERVAL: 150000, // 150 seconds (2.5 minutes)
     CHART_HISTORY_LENGTH: 20,
+    REQUEST_TIMEOUT_MS: 15000,
     CHART_COLORS: {
         cpu: { line: '#7c3aed', fill: 'rgba(124, 58, 237, 0.15)' },
         memory: { line: '#f97316', fill: 'rgba(249, 115, 22, 0.15)' },
@@ -23,7 +24,7 @@ const CONFIG = {
     // Optional. Used only for sensitive endpoints.
     // Prefer server-injected config; allow localStorage override for convenience.
     API_TOKEN: RUNTIME_CONFIG.API_TOKEN,
-    SW_CACHE_NAME: 'kelvin-bpsc-v1' // Should match CACHE_NAME in sw.js
+    SW_CACHE_NAME: 'kelvin-bpsc-v2' // Should match CACHE_NAME in sw.js
 };
 
 function getApiToken() {
@@ -357,9 +358,15 @@ function initAccountDropdown() {
 }
 
 // ===== API Functions =====
+// Without a timeout a hung server would leave the dashboard waiting forever.
+function requestOptions() {
+    if (typeof AbortSignal === 'undefined' || typeof AbortSignal.timeout !== 'function') return {};
+    return { signal: AbortSignal.timeout(CONFIG.REQUEST_TIMEOUT_MS) };
+}
+
 async function fetchMetrics() {
     try {
-        const response = await fetch(`${CONFIG.API_BASE}/api/metrics`);
+        const response = await fetch(`${CONFIG.API_BASE}/api/metrics`, requestOptions());
         if (!response.ok) throw new Error('Failed to fetch metrics');
         return await response.json();
     } catch (error) {
@@ -370,7 +377,7 @@ async function fetchMetrics() {
 
 async function fetchSystemInfo() {
     try {
-        const response = await fetch(`${CONFIG.API_BASE}/api/system`);
+        const response = await fetch(`${CONFIG.API_BASE}/api/system`, requestOptions());
         if (!response.ok) throw new Error('Failed to fetch system info');
         return await response.json();
     } catch (error) {
@@ -595,7 +602,21 @@ function setLoadingState(isLoading) {
 function showError(message) {
     state.lastError = message;
     console.error(message);
-    // Could add visual error indicator here
+    setConnectionStatus(false);
+}
+
+function setConnectionStatus(isConnected) {
+    if (!elements.statusBadge || !elements.statusText) return;
+
+    elements.statusBadge.classList.remove('is-pending');
+    elements.statusBadge.classList.toggle('is-offline', !isConnected);
+    elements.statusText.textContent = isConnected ? 'Running' : 'No connection';
+    elements.statusBadge.title = isConnected
+        ? 'Dashboard is connected to the server.'
+        : 'The server is not responding. Retrying automatically.';
+
+    // The Service Worker label must be recalculated after a status change.
+    swStatusCache = null;
 }
 
 // ===== Service Worker Status =====
@@ -603,7 +624,7 @@ let swStatusCache = null;
 let isCheckingSW = false;
 
 async function updateSWStatus() {
-    if (!elements.statusText || isCheckingSW) return;
+    if (!elements.statusText || isCheckingSW || state.lastError) return;
 
     if (!('serviceWorker' in navigator)) {
         elements.statusText.textContent = 'Running';
@@ -623,6 +644,9 @@ async function updateSWStatus() {
     try {
         const registration = await navigator.serviceWorker.getRegistration();
 
+        // The connection may have dropped while we were waiting.
+        if (state.lastError) return;
+
         if (!registration) {
             elements.statusText.textContent = 'Running';
             elements.statusBadge.title = 'No Service Worker registered.';
@@ -640,6 +664,7 @@ async function updateSWStatus() {
         } else if (registration.active) {
             // Check for the specific app cache name defined in CONFIG
             const hasAppCache = await caches.has(CONFIG.SW_CACHE_NAME);
+            if (state.lastError) return;
 
             if (hasAppCache) {
                 elements.statusText.textContent = 'Offline Ready';
@@ -658,6 +683,7 @@ async function updateSWStatus() {
         }
     } catch (e) {
         console.warn('[SW Status Check Failed]', e);
+        if (state.lastError) return;
         elements.statusText.textContent = 'Running';
         elements.statusBadge.title = 'Status check failed: ' + e.message;
         swStatusCache = null; // Force re-check on next attempt
@@ -682,6 +708,7 @@ async function refreshData() {
         updateSystemInfoUI(systemInfo);
         updateLastUpdated();
         state.lastError = null;
+        setConnectionStatus(true);
 
         // Update SW status after data loads
         updateSWStatus();
@@ -694,6 +721,9 @@ async function refreshData() {
 
 async function refreshMetricsOnly() {
     if (state.isLoading) return;
+
+    // After a failure, reload everything so system info does not stay on "Loading...".
+    if (state.lastError) return refreshData();
 
     setLoadingState(true);
 
